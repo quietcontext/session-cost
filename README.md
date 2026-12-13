@@ -13,7 +13,7 @@ Claude Code re-sends the whole conversation on every request. A token that enter
 
 ## Install
 
-One file, Python 3.9+, standard library only.
+One file, Python 3.10+, standard library only.
 
 ```bash
 curl -O https://raw.githubusercontent.com/quietcontext/session-cost/main/session_cost.py
