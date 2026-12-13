@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>session-cost: see why long Claude Code sessions get expensive</title>
+<meta name="description" content="A one-file Python tool that reads your Claude Code transcripts and shows how many tokens each session has billed, and why the cost grows with the square of its length.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0F172A;
+    --surface: #1E293B;
+    --muted: #272F42;
+    --border: #475569;
+    --line: rgba(248, 250, 252, 0.12);
+    --fg: #F8FAFC;
+    --fg-2: #CBD5E1;
+    --fg-3: #94A3B8;
+    --accent: #22C55E;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    --sans: "IBM Plex Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 17px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  }
+  a { color: var(--fg); text-underline-offset: 3px; text-decoration-color: var(--border); }
+  a:hover { text-decoration-color: var(--fg); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .label {
+    font: 500 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.12em; color: var(--fg-3);
+  }
+  code, pre, .mono { font-family: var(--mono); }
+
+  /* header */
+  header { border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .mark { font: 600 15px/1 var(--mono); text-decoration: none; }
+  .mark span { color: var(--accent); }
+  nav a { font-size: 15px; color: var(--fg-2); text-decoration: none; padding: 10px 0; }
+  nav a:hover { color: var(--fg); }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 56px; align-items: center; padding: 88px 0 96px; }
+  h1 {
+    font-weight: 600; font-size: clamp(2.3rem, 5vw, 3.9rem); line-height: 1.02;
+    letter-spacing: -0.025em; margin: 18px 0 22px; text-wrap: balance;
+  }
+  .lede { color: var(--fg-2); max-width: 34em; margin: 0 0 32px; }
+  .install { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; max-width: 560px; }
+  .install-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); }
+  .install pre { margin: 0; padding: 16px; font-size: 13.5px; line-height: 1.7; overflow-x: auto; color: var(--fg-2); }
+  .install pre b { color: var(--fg); font-weight: 500; }
+  .btn {
+    font: 600 14px/1 var(--sans); color: #052e16; background: var(--accent);
+    border: 0; border-radius: 6px; padding: 0 14px; height: 36px; cursor: pointer;
+    transition: transform 150ms var(--ease), background-color 150ms var(--ease);
+  }
+  .btn:hover { background: #4ADE80; }
+  .btn:active { transform: scale(0.97); }
+  .note { font-size: 14px; color: var(--fg-3); margin-top: 14px; }
+
+  .term { border: 1px solid var(--line); border-radius: 10px; background: #0B1222; overflow: hidden; }
+  .term-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+  .term pre { margin: 0; padding: 20px; font-size: 13px; line-height: 1.75; color: var(--fg-2); overflow-x: auto; }
+  .term .p { color: var(--fg-3); }
+  .term .hl { color: var(--accent); }
+  .term .w { color: var(--fg); }
+
+  /* why */
+  section { border-top: 1px solid var(--line); }
+  .why { display: grid; grid-template-columns: 300px 1fr; gap: 56px; padding: 88px 0; }
+  h2 { font-weight: 600; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.15; letter-spacing: -0.015em; margin: 14px 0 0; text-wrap: balance; }
+  .why p { color: var(--fg-2); margin: 0 0 18px; max-width: 40em; }
+  .why p:first-child { color: var(--fg); font-size: 20px; line-height: 1.5; }
+  .formula { font: 500 15px/1.6 var(--mono); color: var(--fg); background: var(--muted); border-radius: 8px; padding: 14px 18px; display: inline-block; margin: 6px 0 22px; }
+
+  /* calculator */
+  .calc { display: grid; grid-template-columns: 340px 1fr; gap: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 96px; }
+  .controls { padding: 28px; border-right: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 24px; }
+  .field label { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; color: var(--fg-2); margin-bottom: 10px; }
+  .field output { font: 500 14px/1 var(--mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; height: 28px; accent-color: var(--accent); cursor: pointer; margin: 0; }
+  .split { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .split button {
+    font: 500 14px/1 var(--mono); height: 40px; border-radius: 6px; cursor: pointer;
+    color: var(--fg-2); background: transparent; border: 1px solid var(--border);
+    transition: background-color 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+  .split button:hover { color: var(--fg); border-color: var(--fg-3); }
+  .split button[aria-pressed=true] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .result { padding: 28px 28px 20px; }
+  .numbers { display: flex; gap: 40px; flex-wrap: wrap; margin-bottom: 18px; }
+  .big { font: 600 clamp(2rem, 4vw, 2.8rem)/1 var(--mono); font-variant-numeric: tabular-nums; margin-top: 10px; letter-spacing: -0.02em; }
+  .big.accent { color: var(--accent); }
+  .big small { font-size: 0.45em; font-weight: 500; color: var(--fg-3); letter-spacing: 0; margin-left: 6px; }
+  svg.chart { width: 100%; height: auto; display: block; }
+  .chart .grid line { stroke: var(--line); }
+  .chart text { fill: var(--fg-3); font: 12px var(--mono); }
+  .legend { display: flex; gap: 22px; font-size: 14px; color: var(--fg-2); margin-top: 8px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
+  .caveat { font-size: 14px; color: var(--fg-3); margin: 14px 0 0; max-width: 46em; }
+
+  /* usage */
+  .usage { display: grid; grid-template-columns: 300px 1fr; gap: 56px; padding: 88px 0; }
+  .cmds { list-style: none; margin: 0; padding: 0; counter-reset: c; }
+  .cmds li { display: grid; grid-template-columns: 48px 1fr; gap: 8px 16px; padding: 20px 0; border-bottom: 1px solid var(--line); counter-increment: c; }
+  .cmds li:first-child { padding-top: 6px; }
+  .cmds li::before { content: counter(c, decimal-leading-zero); font: 500 13px/1.9 var(--mono); color: var(--fg-3); }
+  .cmds code { font-size: 14.5px; color: var(--fg); }
+  .cmds p { grid-column: 2; margin: 0; color: var(--fg-2); font-size: 16px; }
+
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--fg-3); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+
+  .reveal { opacity: 0; transform: translateY(12px); transition: opacity 500ms var(--ease), transform 500ms var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (max-width: 900px) {
+    .hero, .why, .usage { grid-template-columns: 1fr; gap: 32px; }
+    .hero { padding: 56px 0 64px; }
+    .why, .usage { padding: 64px 0; }
+    .calc { grid-template-columns: 1fr; margin-bottom: 64px; }
+    .controls { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+  @media (max-width: 480px) {
+    .wrap { padding: 0 18px; }
+    .controls, .result { padding: 20px; }
+    .numbers { gap: 24px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .reveal { opacity: 1; transform: none; transition: none; }
+    * { transition-duration: 0ms !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <a class="mark" href="#">session<span>-</span>cost</a>
+    <nav><a href="https://github.com/quietcontext/session-cost">Source on GitHub</a></nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <div class="label">Open-source tool for Claude Code</div>
+      <h1>Long sessions cost the square of their length.</h1>
+      <p class="lede">Claude Code re-sends the whole conversation on every request. session-cost reads your local transcripts and shows how many tokens each session has billed, and when starting a new one would be cheaper.</p>
+      <div class="install">
+        <div class="install-head">
+          <span class="label">Install and run</span>
+          <button class="btn" id="copy" type="button">Copy commands</button>
+        </div>
+<pre id="cmd"><b>curl -O</b> https://raw.githubusercontent.com/quietcontext/session-cost/main/session_cost.py
+<b>python</b> session_cost.py</pre>
+      </div>
+      <p class="note">One Python file, standard library only. It reads files on your machine and sends nothing anywhere.</p>
+    </div>
+    <div class="term" aria-label="Example output">
+      <div class="term-head"><span class="label">Example output</span><span class="label">python session_cost.py</span></div>
+<pre><span class="w">=== session 3f9a21c0 ===</span>
+requests        : 312
+context now     : 418,206 tok   <span class="p">(peak 418,206)</span>
+input billed    : <span class="w">71,904,553 tok</span>
+  of which cache: 70,118,240 tok <span class="p">(97.5%)</span>
+output          : 402,117 tok
+avg per request : 230,463 tok
+
+<span class="p">At this depth, every 10k tokens added to the
+context now will cost ~1,560,000 billed tokens
+by the end of the session.</span>
+<span class="hl">VERDICT: expensive session.</span> If the next topic
+doesn't need this history, start a new session.</pre>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap why reveal">
+      <div>
+        <div class="label">Why it adds up</div>
+        <h2>Every request pays again for everything before it.</h2>
+      </div>
+      <div>
+        <p>A file you read at request 100 isn't paid for once. It is sent again with request 101, 102 and every request until the session ends.</p>
+        <p>Prompt caching makes those repeats cheaper per token, but they are still billed. In a long session, almost all of the input is the same context sent again and again.</p>
+        <div class="formula">billed input ≈ n × base + growth × n² / 2</div>
+        <p>Double the number of requests and the bill roughly quadruples. Try it below.</p>
+      </div>
+    </div>
+
+    <div class="wrap reveal">
+      <div class="calc">
+        <div class="controls">
+          <div class="field">
+            <label for="base">Starting context <output id="baseOut"></output></label>
+            <input id="base" type="range" min="5000" max="80000" step="1000" value="25000">
+          </div>
+          <div class="field">
+            <label for="growth">Added per request <output id="growthOut"></output></label>
+            <input id="growth" type="range" min="200" max="8000" step="100" value="1500">
+          </div>
+          <div class="field">
+            <label for="reqs">Requests <output id="reqsOut"></output></label>
+            <input id="reqs" type="range" min="20" max="600" step="10" value="300">
+          </div>
+          <div class="field">
+            <label id="splitLabel">Split into sessions</label>
+            <div class="split" role="group" aria-labelledby="splitLabel">
+              <button type="button" data-k="1" aria-pressed="false">1</button>
+              <button type="button" data-k="2" aria-pressed="false">2</button>
+              <button type="button" data-k="3" aria-pressed="true">3</button>
+              <button type="button" data-k="5" aria-pressed="false">5</button>
+            </div>
+          </div>
+        </div>
+        <div class="result">
+          <div class="numbers" aria-live="polite">
+            <div><div class="label">One long session</div><div class="big" id="one"></div></div>
+            <div><div class="label" id="splitName">Split</div><div class="big accent" id="many"></div></div>
+          </div>
+          <svg class="chart" id="chart" viewBox="0 0 640 260" role="img" aria-label="Cumulative billed input tokens per request, one session versus split sessions"></svg>
+          <div class="legend">
+            <span><i style="background:#F8FAFC"></i>One long session</span>
+            <span><i style="background:#22C55E"></i><span id="legendSplit">Split</span></span>
+          </div>
+          <p class="caveat">Simplified model: context grows by the same amount each request. Splitting only pays off when the next task doesn't need the earlier history.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap usage reveal">
+      <div>
+        <div class="label">Usage</div>
+        <h2>Four commands.</h2>
+      </div>
+      <ol class="cmds">
+        <li><code>python session_cost.py</code><p>The latest session of the project you're in, with a verdict on whether to keep going.</p></li>
+        <li><code>python session_cost.py --top 10</code><p>Your most expensive sessions, and what share of all input the top ones take.</p></li>
+        <li><code>python session_cost.py --file path/to/session.jsonl</code><p>One specific transcript.</p></li>
+        <li><code>python session_cost.py --json</code><p>The same numbers as JSON, for a status line or your own scripts.</p></li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>MIT licence. Reads <code>~/.claude/projects</code> locally.</span>
+    <span>Not affiliated with Anthropic.</span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const base = $("base"), growth = $("growth"), reqs = $("reqs");
+  let k = 3;
+
+  const short = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + "B"
+    : n >= 1e6 ? (n / 1e6).toFixed(1) + "M"
+    : n >= 1e4 ? Math.round(n / 1e3) + "k"
+    : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : String(Math.round(n));
+
+  // cumulative billed input after each request; each split session restarts at the base
+  function series(n, b, g, parts) {
+    const per = Math.ceil(n / parts), out = [];
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      acc += b + g * ((i % per) + 1);
+      out.push(acc);
+    }
+    return out;
+  }
+
+  function path(data, max, w, h, padL, padT) {
+    const n = data.length;
+    return data.map((v, i) => {
+      const x = padL + (i / (n - 1)) * w;
+      const y = padT + h - (v / max) * h;
+      return (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1);
+    }).join("");
+  }
+
+  function draw() {
+    const n = +reqs.value, b = +base.value, g = +growth.value;
+    $("baseOut").textContent = short(b) + " tok";
+    $("growthOut").textContent = short(g) + " tok";
+    $("reqsOut").textContent = n;
+
+    const one = series(n, b, g, 1), many = series(n, b, g, k);
+    const t1 = one[n - 1], tk = many[n - 1];
+    $("one").innerHTML = short(t1) + "<small>tok</small>";
+    const label = k === 1 ? "Same, one session" : k + " sessions";
+    $("splitName").textContent = label;
+    $("legendSplit").textContent = label;
+    $("many").innerHTML = short(tk) + "<small>" + (k === 1 ? "tok" : "−" + Math.round(100 * (1 - tk / t1)) + "%") + "</small>";
+
+    const W = 640, H = 260, padL = 52, padR = 12, padT = 12, padB = 30;
+    const w = W - padL - padR, h = H - padT - padB;
+    let svg = '<g class="grid">';
+    for (let j = 0; j <= 4; j++) {
+      const y = padT + h - (j / 4) * h;
+      svg += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}"/>`;
+      svg += `<text x="${padL - 10}" y="${y + 4}" text-anchor="end">${short(t1 * j / 4)}</text>`;
+    }
+    svg += "</g>";
+    [0, 0.5, 1].forEach((f) => {
+      const x = padL + f * w;
+      svg += `<text x="${x}" y="${H - 8}" text-anchor="${f === 0 ? "start" : f === 1 ? "end" : "middle"}">${f === 0 ? "request 1" : Math.round(n * f)}</text>`;
+    });
+    svg += `<path d="${path(one, t1, w, h, padL, padT)}" fill="none" stroke="#F8FAFC" stroke-width="2.5" stroke-linejoin="round"/>`;
+    if (k > 1) svg += `<path d="${path(many, t1, w, h, padL, padT)}" fill="none" stroke="#22C55E" stroke-width="2.5" stroke-linejoin="round"/>`;
+    $("chart").innerHTML = svg;
+  }
+
+  [base, growth, reqs].forEach((el) => el.addEventListener("input", draw));
+  document.querySelectorAll(".split button").forEach((btn) => btn.addEventListener("click", () => {
+    k = +btn.dataset.k;
+    document.querySelectorAll(".split button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    draw();
+  }));
+
+  const copy = $("copy");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("cmd").textContent);
+      copy.textContent = "Copied";
+    } catch (e) {
+      copy.textContent = "Select and copy";
+    }
+    setTimeout(() => { copy.textContent = "Copy commands"; }, 1800);
+  });
+
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+    }), { threshold: 0.15 });
+    document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+  } else {
+    document.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
+  }
+
+  draw();
+})();
+</script>
+</body>
+</html>
