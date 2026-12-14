@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import sys
@@ -59,6 +61,50 @@ class ScanTest(unittest.TestCase):
         self.assertIn("healthy", session_cost.verdict(base)[-1])
         self.assertIn("getting expensive", session_cost.verdict({**base, "context_now": 250_000})[-1])
         self.assertIn("expensive session", session_cost.verdict({**base, "requests": 400})[-1])
+
+
+class ExitCodeTest(unittest.TestCase):
+    def run_main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = session_cost.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def write_bytes(self, data):
+        fd, path = tempfile.mkstemp(suffix=".jsonl")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        self.addCleanup(os.remove, path)
+        return path
+
+    def test_missing_file(self):
+        code, out, err = self.run_main(["--file", os.path.join(tempfile.gettempdir(), "no-such-session.jsonl")])
+        self.assertEqual(code, 1)
+        self.assertIn("cannot read", err)
+        self.assertEqual(out, "")
+
+    def test_empty_file(self):
+        code, _, err = self.run_main(["--file", self.write_bytes(b"")])
+        self.assertEqual(code, 1)
+        self.assertIn("no usage data", err)
+
+    def test_good_file(self):
+        code, out, _ = self.run_main(["--file", self.write_bytes((line("a", 5, 100, 0) + "\n").encode())])
+        self.assertEqual(code, 0)
+        self.assertIn("requests        : 1", out)
+
+    def test_truncated_last_line_keeps_good_lines(self):
+        data = (line("a", 5, 100, 0) + "\n" + line("b", 5, 100, 100)[:40]).encode()
+        self.assertEqual(session_cost.scan(self.write_bytes(data))["requests"], 1)
+
+    def test_invalid_utf8_does_not_crash(self):
+        data = b"\xff\xfe garbage \x80\n" + (line("a", 5, 100, 0) + "\n").encode()
+        self.assertEqual(session_cost.scan(self.write_bytes(data))["requests"], 1)
+
+    def test_top_must_be_positive(self):
+        for bad in ("0", "-3", "x"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                session_cost.main(["--top", bad])
 
 
 if __name__ == "__main__":

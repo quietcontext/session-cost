@@ -24,7 +24,7 @@ import os
 import re
 import sys
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -130,14 +130,18 @@ def verdict(r):
 
 
 def report(path, as_json=False):
+    """Print the report of one transcript. Returns the exit code."""
     r = scan(path)
-    if not r or r["requests"] == 0:
-        print(f"no usage data in {os.path.basename(path)}")
-        return
+    if r is None:
+        print(f"cannot read {path}", file=sys.stderr)
+        return 1
+    if r["requests"] == 0:
+        print(f"no usage data in {os.path.basename(path)}", file=sys.stderr)
+        return 1
     name = os.path.basename(path)[:8]
     if as_json:
         print(json.dumps({"session": name, **r, "verdict": verdict(r)}, indent=2))
-        return
+        return 0
     share = 100 * r["cache_read"] / max(r["input_billed"], 1)
     print(f"=== session {name} ===")
     print(f"requests        : {r['requests']}")
@@ -149,6 +153,7 @@ def report(path, as_json=False):
     print()
     for line in verdict(r):
         print(line)
+    return 0
 
 
 def summary(files, top, as_json=False):
@@ -181,18 +186,27 @@ def summary(files, top, as_json=False):
         print(f"{fmt(t):>15s} tok  {r['requests']:5d} req  peak {fmt(r['context_peak']):>9s}  {name}")
 
 
+def positive_int(text):
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of 1 or more, not {text!r}")
+    return n
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="How many tokens a Claude Code session has cost, and why.")
     p.add_argument("--all", action="store_true", help="totals across every project")
-    p.add_argument("--top", type=int, help="list the N most expensive sessions")
+    p.add_argument("--top", type=positive_int, help="list the N most expensive sessions")
     p.add_argument("--file", help="path to one .jsonl transcript")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--version", action="version", version=__version__)
     a = p.parse_args(argv)
 
     if a.file:
-        report(a.file, a.json)
-        return 0
+        return report(a.file, a.json)
 
     files = glob.glob(os.path.join(projects_dir(), "**", "*.jsonl"), recursive=True)
     if not files:
@@ -201,7 +215,7 @@ def main(argv=None):
     if a.all or a.top:
         summary(files, a.top or 10, a.json)
     else:
-        report(current_session(files), a.json)
+        return report(current_session(files), a.json)
     return 0
 
 
